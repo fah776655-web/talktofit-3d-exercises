@@ -1,209 +1,83 @@
-import { ExercisePlayer, type Mistake, type Sex } from './player'
+import { ExercisePlayer } from './player'
 
-interface Exercise {
-  id: string
-  name: string
-  fps: number
-  frames: number
-  /** In the order of the clip. The hardest working muscle has a share of 1. */
-  muscles: { name: string; share: number }[]
-  mistakes: (Mistake & { label: string })[]
+const DATA = (import.meta as any).env.BASE_URL + 'data'
+// [الاسم العربي، الهدف، أسماء محتملة في الملف]
+type Ex = [string, string, ...string[]]
+const days: [string, Ex[]][] = [
+  ['أرجل', [['سكوات جوبلت', '3×10', 'Dumbbell Goblet Squat'], ['رفعة رومانية', '3×10', 'Dumbbell Romanian Deadlift'], ['ضغط أرجل', '2×12', 'Leg Press'], ['بلانك', '3×30ث', 'Plank']]],
+  ['دفع', [['ضغط صدر دمبل', '3×10', 'Dumbbell Bench Press'], ['ضغط كتف', '3×10', 'Dumbbell Shoulder Press', 'Seated Dumbbell Shoulder Press'], ['ضغط بنش مرتفع', '2×10', 'Incline Dumbbell Bench Press', 'Dumbbell Incline Bench Press'], ['تمديد تراي كيبل', '2×12', 'Cable Triceps Pushdown', 'Triceps Pushdown']]],
+  ['كارديو وبطن', [['مشي مائل', '25 دقيقة', 'Incline Treadmill Walk'], ['ديد بق', '3×10', 'Dead Bug'], ['جسر الأرداف', '3×12', 'Glute Bridge']]],
+  ['سحب', [['سحب علوي', '3×10', 'Lat Pulldown'], ['تجديف جالس', '3×10', 'Seated Cable Row'], ['فيس بول', '2×15', 'Face Pull', 'Cable Face Pull'], ['باي دمبل', '2×12', 'Dumbbell Curl', 'Dumbbell Biceps Curl']]],
+  ['جسم كامل', [['سكوات دمبل', '3×10', 'Dumbbell Squat'], ['ضغط صدر جهاز', '3×10', 'Machine Chest Press', 'Chest Press Machine'], ['تجديف دمبل', '3×10', 'Dumbbell Row', 'One Arm Dumbbell Row'], ['طعنات', '2×10 لكل رجل', 'Dumbbell Lunge', 'Dumbbell Reverse Lunge']]],
+]
+type Item = { id: string; name: string; muscles: { share: number }[] }
+type Log = { date: string; sets: string[][] }
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, ' ').trim()
+function find(all: Item[], names: string[]) {
+  for (const n of names) {
+    const hit = all.find(x => norm(x.name) === norm(n))
+    if (hit) return hit
+  }
+  const words = norm(names[0]).split(' ')
+  return all.filter(x => words.every(w => norm(x.name).split(' ').includes(w)))
+    .sort((a, b) => a.name.length - b.name.length)[0]
+}
+function read(key: string): Log[] {
+  try { return JSON.parse(localStorage.getItem(key) || '[]') } catch { return [] }
 }
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-const time = $<HTMLInputElement>('time')
-const search = $<HTMLInputElement>('search')
-const filter = $<HTMLSelectElement>('muscle')
-const message = $('message')
+const nav = document.getElementById('nav')!
+const list = document.getElementById('list')!
+const canvas = document.createElement('canvas')
+let player: ExercisePlayer | undefined
+let catalog: Item[] = []
 
-let exercises: Exercise[] = []
-let shown: Exercise[] = []
-let current: Exercise | undefined
-let sex: Sex = 'male'
-let muscle = 0
-let mistake: Mistake | null = null
-let wrong = false
-
-const player = new ExercisePlayer($<HTMLCanvasElement>('stage'), {
-  data: import.meta.env.BASE_URL,
-  onFrame(frame) {
-    time.value = String(frame)
-    time.style.setProperty('--at', `${(100 * frame) / Math.max(1, player.frames - 1)}%`)
-    $('frame').textContent = `${frame + 1} / ${player.frames}`
-  },
-  onMuscle: (hit) => pickMuscle(hit === muscle ? 0 : hit),
+function show(d: number) {
+  canvas.remove()
+  nav.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === d))
+  list.innerHTML = `<h3>اليوم ${d + 1}: ${days[d][0]}</h3>`
+  for (const [ar, target, ...names] of days[d][1]) {
+    const item = find(catalog, names)
+    const key = 'log:' + names[0]
+    const logs = read(key)
+    const last = logs[logs.length - 1]
+    const count = target.includes('×') ? Number(target[0]) : 1
+    const card = document.createElement('div')
+    card.className = 'card'
+    card.innerHTML = `<b>${ar}</b> — ${target}<br><small dir="ltr">${item ? item.name : ''}</small>
+      <div><button class="see" ${item ? '' : 'disabled'}>${item ? 'شوف الحركة' : 'الحركة غير متوفرة'}</button></div><div class="stage"></div>
+      <small>${last ? 'آخر مرة ' + last.date + ': ' + last.sets.map(s => (s[0] || '-') + ' كجم × ' + (s[1] || '-')).join('، ') : ''}</small>`
+    for (let i = 0; i < count; i++) card.insertAdjacentHTML('beforeend',
+      `<div class="row set"><input inputmode="decimal" placeholder="الوزن كجم"><input inputmode="numeric" placeholder="${target.includes('×') ? 'التكرارات' : 'الدقائق'}"></div>`)
+    const save = document.createElement('button')
+    save.textContent = 'حفظ'
+    save.onclick = () => {
+      const sets = [...card.querySelectorAll('.set')].map(r => [...r.querySelectorAll('input')].map(x => x.value.replace(/[<>&]/g, '')))
+      if (!sets.some(s => s[0] || s[1])) return
+      try {
+        localStorage.setItem(key, JSON.stringify([...read(key), { date: new Date().toLocaleDateString('en-GB'), sets }]))
+        save.textContent = 'انحفظ ✓'
+      } catch { save.textContent = 'ما انحفظ' }
+    }
+    card.append(save)
+    card.querySelector<HTMLButtonElement>('.see')!.onclick = async () => {
+      if (!item) return
+      card.querySelector('.stage')!.append(canvas)
+      try {
+        player ??= new ExercisePlayer(canvas, { data: DATA })
+        await player.load(item.id, 'male', item.muscles.map(m => m.share))
+      } catch { canvas.remove(); alert('تعذر تحميل الحركة') }
+    }
+    list.append(card)
+  }
+}
+days.forEach((_, i) => {
+  const b = document.createElement('button')
+  b.textContent = 'يوم ' + (i + 1)
+  b.onclick = () => show(i)
+  nav.append(b)
 })
-
-function say(text: string) {
-  message.textContent = text
-  message.hidden = !text
-}
-
-function chip(text: string, onclick: () => void) {
-  const button = document.createElement('button')
-  button.textContent = text
-  button.onclick = onclick
-  return button
-}
-
-function pickMuscle(index: number) {
-  muscle = index
-  player.select(index)
-  press()
-}
-
-/** Shows a mistake, or the good form at the same place. Without a mistake the whole body is shown. */
-function show(next: Mistake | null, bad: boolean) {
-  mistake = next
-  wrong = Boolean(next) && bad
-  player.compare(mistake, wrong)
-  press()
-}
-
-function press() {
-  ;[...$('muscles').children].forEach((b, i) => b.setAttribute('aria-pressed', String(muscle === i + 1)))
-  ;[...$('mistakes').children].forEach((b, i) => {
-    b.setAttribute('aria-pressed', String(mistake?.id === current!.mistakes[i].id))
-    b.classList.toggle('good', !wrong)
-  })
-  for (const b of document.querySelectorAll<HTMLElement>('[data-form]')) {
-    b.setAttribute('aria-pressed', String((b.dataset.form === 'wrong') === wrong))
-  }
-  for (const b of document.querySelectorAll<HTMLElement>('[data-sex]')) {
-    b.setAttribute('aria-pressed', String(b.dataset.sex === sex))
-  }
-  $('play').textContent = player.playing ? 'Pause' : 'Play'
-}
-
-async function open() {
-  const [id, body] = location.hash.slice(1).split('/')
-  const next = exercises.find((e) => e.id === id) ?? exercises[0]
-  sex = body === 'female' ? 'female' : 'male'
-  current = next
-  muscle = 0
-  mistake = null
-  wrong = false
-  $('forms').hidden = !next.mistakes.length
-  document.title = `${next.name} · TalktoFit 3D Exercises`
-  $('name').textContent = next.name
-  $('muscles').replaceChildren(...next.muscles.map((m, i) => chip(m.name, () => pickMuscle(muscle === i + 1 ? 0 : i + 1))))
-  $('mistakes').replaceChildren(...next.mistakes.map((m) => chip(m.label, () => (mistake?.id === m.id && wrong ? show(null, false) : show(m, true)))))
-  time.max = String(next.frames - 1)
-  mark()
-  press()
-  say('')
-  try {
-    await player.load(next.id, sex, next.muscles.map((m) => m.share))
-  } catch (error) {
-    if (current !== next || (error instanceof DOMException && error.name === 'AbortError')) return
-    console.error(error)
-    say('This exercise could not be loaded. Check your connection and try again.')
-  }
-}
-
-function go(id: string) {
-  location.hash = `${id}/${sex}`
-}
-
-function mark() {
-  $('list').querySelector('[aria-current]')?.removeAttribute('aria-current')
-  const link = $('list').querySelector(`[data-id="${current?.id}"]`)
-  link?.setAttribute('aria-current', 'true')
-  link?.scrollIntoView({ block: 'nearest' })
-}
-
-function list() {
-  const words = search.value.toLowerCase().split(/\s+/).filter(Boolean)
-  const named = (e: Exercise, word: string) => e.name.toLowerCase().includes(word)
-  const works = (e: Exercise, word: string) => e.muscles.some((m) => m.name.toLowerCase().includes(word))
-  shown = exercises.filter(
-    (e) => words.every((w) => named(e, w) || works(e, w)) && (!filter.value || e.muscles.some((m) => m.name === filter.value)),
-  )
-  // With a muscle chosen, the exercises that work it hardest come first. Equal shares keep their order.
-  if (filter.value) {
-    // A few exercises name a muscle twice: the higher share counts.
-    const share = (e: Exercise) => Math.max(...e.muscles.filter((m) => m.name === filter.value).map((m) => m.share))
-    shown.sort((a, b) => share(b) - share(a))
-  }
-  // Exercises with every word in their name come first, then those that only work the muscle.
-  const byName = (e: Exercise) => words.every((w) => named(e, w))
-  shown.sort((a, b) => Number(byName(b)) - Number(byName(a)))
-  $('count').textContent = shown.length === 1 ? '1 exercise' : `${shown.length} exercises`
-  $('list').replaceChildren(
-    ...shown.map((e) => {
-      const item = document.createElement('li')
-      const link = document.createElement('a')
-      link.href = `#${e.id}/${sex}`
-      link.dataset.id = e.id
-      link.textContent = e.name
-      link.onclick = (event) => {
-        if (event.metaKey || event.ctrlKey) return
-        event.preventDefault()
-        go(e.id)
-      }
-      item.append(link)
-      return item
-    }),
-  )
-  mark()
-}
-
-function step(by: number) {
-  if (!shown.length) return
-  const at = shown.findIndex((e) => e.id === current?.id)
-  go(shown[at < 0 ? 0 : (at + by + shown.length) % shown.length].id)
-}
-
-function toggle() {
-  if (player.playing) player.pause()
-  else player.play()
-  press()
-}
-
-$('previous').onclick = () => step(-1)
-$('next').onclick = () => step(1)
-$('play').onclick = toggle
-time.oninput = () => {
-  player.pause()
-  player.seek(Number(time.value))
-  press()
-}
-$<HTMLSelectElement>('speed').onchange = (e) => (player.speed = Number((e.target as HTMLSelectElement).value))
-search.oninput = list
-filter.onchange = () => {
-  list()
-  // Show the top of the new order, not the place of the open exercise.
-  $('list').scrollTop = 0
-}
-for (const b of document.querySelectorAll<HTMLElement>('[data-sex]')) {
-  b.onclick = () => (location.hash = `${current?.id}/${b.dataset.sex}`)
-}
-for (const b of document.querySelectorAll<HTMLElement>('[data-form]')) {
-  // A second click on the good form goes back to the whole body.
-  b.onclick = () => (b.dataset.form === 'wrong' ? show(mistake ?? current!.mistakes[0], true) : show(wrong ? mistake : null, false))
-}
-addEventListener('hashchange', open)
-addEventListener('keydown', (e) => {
-  if (e.target !== document.body) return
-  if (e.key === ' ') {
-    e.preventDefault()
-    toggle()
-  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-    player.pause()
-    player.seek(player.frame + (e.key === 'ArrowLeft' ? -1 : 1))
-    press()
-  }
-})
-
-fetch(`${import.meta.env.BASE_URL}catalog.json`)
-  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-  .then((all: Exercise[]) => {
-    exercises = all
-    for (const name of [...new Set(all.flatMap((e) => e.muscles.map((m) => m.name)))].sort()) filter.add(new Option(name))
-    list()
-    return open()
-  })
-  .catch((error) => {
-    console.error(error)
-    say('The exercise list could not be loaded.')
-  })
+show(0)
+fetch(DATA + '/catalog.json').then(r => r.json()).then(c => { catalog = c; show(0) })
+  .catch(() => list.prepend('تعذر تحميل قائمة التمارين'))
